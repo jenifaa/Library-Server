@@ -10,7 +10,10 @@ app.use(express.json());
 
 app.use(
   cors({
-    origin: "http://localhost:5173",
+    origin: [
+      "http://localhost:5173",
+      "https://library-management-kappa-fawn.vercel.app",
+    ],
     credentials: true,
   })
 );
@@ -67,8 +70,9 @@ const borrowSchema = new mongoose.Schema({
     type: Date,
     required: true,
   },
-  returnDate: {
-    type: Date,
+  quantity: {
+    type: Number,
+    default: 1,
   },
   status: {
     type: String,
@@ -192,6 +196,7 @@ app.post("/borrow-book", async (req, res) => {
       borrowerEmail,
       borrowerId,
       dueDate,
+      quantity = 1,
     } = req.body;
 
     if (
@@ -208,15 +213,19 @@ app.post("/borrow-book", async (req, res) => {
       });
     }
 
+    if (quantity < 1) {
+      return res.status(400).json({ message: "Quantity must be at least 1" });
+    }
+
     const book = await Library.findById(bookId);
     if (!book) {
       return res.status(404).json({ message: "Book not found" });
     }
 
-    if (!book.isAvailable || book.copies < 1) {
-      return res
-        .status(400)
-        .json({ message: "Book is not available for borrowing" });
+    if (!book.isAvailable || book.copies < quantity) {
+      return res.status(400).json({
+        message: `Not enough copies available. Only ${book.copies} copy(s) left.`,
+      });
     }
 
     const existingBorrow = await BorrowBook.findOne({
@@ -238,18 +247,19 @@ app.post("/borrow-book", async (req, res) => {
       borrowerEmail,
       borrowerId,
       dueDate: new Date(dueDate),
+      quantity: quantity,
     });
 
     const savedBorrow = await newBorrow.save();
 
-    const updatedCopies = book.copies - 1;
+    const updatedCopies = book.copies - quantity;
     await Library.findByIdAndUpdate(bookId, {
       copies: updatedCopies,
       isAvailable: updatedCopies > 0,
     });
 
     res.status(201).json({
-      message: "Book borrowed successfully",
+      message: `Book borrowed successfully! ${quantity} copy(s) of "${bookTitle}"`,
       borrowRecord: savedBorrow,
     });
   } catch (error) {
